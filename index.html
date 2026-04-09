@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Health Portal</title>
+    <style>
+        :root { --primary: #1a237e; --secondary: #0d47a1; --success: #2e7d32; --light: #f8f9fa; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--light); margin: 0; padding: 15px; color: #333; }
+        
+        /* Header */
+        .header { background: white; padding: 12px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); border-top: 4px solid var(--primary); margin-bottom: 15px; }
+        .logo-box { display: flex; align-items: center; gap: 10px; }
+        .logo-box img { height: 45px; }
+
+        /* Navigation Path */
+        .breadcrumb { background: #e3f2fd; padding: 10px; border-radius: 5px; margin-bottom: 15px; font-size: 14px; font-weight: bold; color: var(--secondary); }
+
+        /* Grid System */
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .card { background: white; padding: 20px; border-radius: 10px; border: 1px solid #ddd; text-align: center; font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .card:active { background: #e8f0fe; }
+        .card-add { background: #fff3e0; border: 1px dashed #ff9800; color: #e65100; }
+
+        /* Modal Popup */
+        .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); display: none; justify-content: center; align-items: center; z-index: 1000; }
+        .modal-content { background: white; width: 90%; max-width: 400px; padding: 20px; border-radius: 15px; }
+        
+        input { width: 100%; padding: 12px; margin: 10px 0; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; }
+        .btn-block { width: 100%; padding: 12px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        .btn-save { background: var(--success); color: white; }
+        .btn-cancel { background: #eee; color: #333; }
+
+        /* Table Style */
+        .table-box { background: white; border-radius: 10px; margin-top: 20px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th { background: #eeeeee; padding: 10px; border: 1px solid #ddd; text-align: left; }
+        td { padding: 10px; border: 1px solid #ddd; }
+        
+        .footer-btns { margin-top: 20px; display: flex; gap: 10px; }
+        .download-btn { flex: 1; background: #455a64; color: white; padding: 12px; border: none; border-radius: 8px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <div class="logo-box">
+        <img src="https://health.gujarat.gov.in/images/gujarat-logo.png" alt="Logo">
+        <div style="font-size: 12px;"><b>આરોગ્ય વિભાગ</b><br>ગુજરાત સરકાર</div>
+    </div>
+    <button onclick="masterReset()" style="color:red; background:none; border:1px solid red; padding:5px; border-radius:4px; font-size:10px;">Reset All</button>
+</div>
+
+<div id="pathDisplay" class="breadcrumb">📍 મુખ્ય મેનુ</div>
+
+<div class="grid" id="mainGrid"></div>
+
+<div id="addModal" class="modal">
+    <div class="modal-content">
+        <h3 id="modalTitle">નવું ઉમેરો</h3>
+        <input type="text" id="newItemName" placeholder="અહીં નામ લખો...">
+        <button class="btn-block btn-save" onclick="handleSave()">સેવ કરો</button>
+        <button class="btn-block btn-cancel" onclick="closeModal()">કેન્સલ</button>
+    </div>
+</div>
+
+<div class="table-box">
+    <div style="padding:10px; background:#333; color:white; font-size:14px;">સંકલિત રિપોર્ટ</div>
+    <div style="overflow-x:auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>જિલ્લો</th><th>સેન્ટર</th><th>કેડર</th><th>કર્મચારી</th>
+                </tr>
+            </thead>
+            <tbody id="reportTable"></tbody>
+        </table>
+    </div>
+</div>
+
+<div class="footer-btns">
+    <button class="download-btn" onclick="downloadCSV()">📥 Excel (CSV) ડાઉનલોડ</button>
+</div>
+
+<script>
+    // Structure: Districts -> Centers -> Cadres -> Names
+    const districts = ["ભાવનગર", "અમરેલી", "જુનાગઢ", "ગીર સોમનાથ", "બોટાદ"];
+    
+    let db = JSON.parse(localStorage.getItem('health_db_v3')) || {
+        centers: {}, // { "ભાવનગર": ["Center 1", ... ] }
+        cadres: {},  // { "Center 1": ["M.O.", ... ] }
+        employees: [] // [ {dist, center, cadre, name} ]
+    };
+
+    let currentLevel = 'districts'; 
+    let selection = { dist: '', center: '', cadre: '' };
+
+    function render() {
+        const grid = document.getElementById('mainGrid');
+        grid.innerHTML = "";
+        const path = document.getElementById('pathDisplay');
+
+        if (currentLevel === 'districts') {
+            path.innerText = "📍 જિલ્લો પસંદ કરો";
+            districts.forEach(d => grid.appendChild(createCard(d, () => goToCenters(d))));
+        } 
+        else if (currentLevel === 'centers') {
+            path.innerText = `📍 ${selection.dist} > સેન્ટર પસંદ કરો`;
+            grid.appendChild(createCard("+ નવું સેન્ટર ઉમેરો", openModal, true));
+            (db.centers[selection.dist] || []).forEach(c => grid.appendChild(createCard(c, () => goToCadres(c))));
+            grid.appendChild(createCard("⬅ પાછા જાઓ", () => { currentLevel = 'districts'; render(); }));
+        }
+        else if (currentLevel === 'cadres') {
+            path.innerText = `📍 ${selection.dist} > ${selection.center} > કેડર`;
+            grid.appendChild(createCard("+ નવી કેડર ઉમેરો", openModal, true));
+            (db.cadres[selection.center] || []).forEach(c => grid.appendChild(createCard(c, () => goToNames(c))));
+            grid.appendChild(createCard("⬅ પાછા જાઓ", () => { currentLevel = 'centers'; render(); }));
+        }
+        else if (currentLevel === 'names') {
+            path.innerText = `📍 ${selection.dist} > ${selection.center} > ${selection.cadre}`;
+            grid.appendChild(createCard("+ કર્મચારી ઉમેરો", openModal, true));
+            grid.appendChild(createCard("⬅ પાછા જાઓ", () => { currentLevel = 'cadres'; render(); }));
+        }
+        renderReport();
+    }
+
+    function createCard(text, action, isAdd = false) {
+        const div = document.createElement('div');
+        div.className = isAdd ? "card card-add" : "card";
+        div.innerText = text;
+        div.onclick = action;
+        return div;
+    }
+
+    // Navigation Logic
+    function goToCenters(d) { selection.dist = d; currentLevel = 'centers'; render(); }
+    function goToCadres(c) { selection.center = c; currentLevel = 'cadres'; render(); }
+    function goToNames(c) { selection.cadre = c; currentLevel = 'names'; render(); }
+
+    // Modal Logic
+    function openModal() { document.getElementById('addModal').style.display = 'flex'; }
+    function closeModal() { document.getElementById('addModal').style.display = 'none'; document.getElementById('newItemName').value = ""; }
+
+    function handleSave() {
+        const name = document.getElementById('newItemName').value.trim();
+        if (!name) return;
+
+        if (currentLevel === 'centers') {
+            if (!db.centers[selection.dist]) db.centers[selection.dist] = [];
+            db.centers[selection.dist].push(name);
+        } 
+        else if (currentLevel === 'cadres') {
+            if (!db.cadres[selection.center]) db.cadres[selection.center] = [];
+            db.cadres[selection.center].push(name);
+        }
+        else if (currentLevel === 'names') {
+            db.employees.push({ ...selection, name: name });
+        }
+
+        localStorage.setItem('health_db_v3', JSON.stringify(db));
+        closeModal();
+        render();
+    }
+
+    function renderReport() {
+        const table = document.getElementById('reportTable');
+        table.innerHTML = db.employees.map(e => `
+            <tr>
+                <td>${e.dist}</td><td>${e.center}</td><td>${e.cadre}</td><td><b>${e.name}</b></td>
+            </tr>
+        `).join('');
+    }
+
+    function downloadCSV() {
+        let csv = "District,Center,Cadre,Name\n";
+        db.employees.forEach(e => csv += `${e.dist},${e.center},${e.cadre},${e.name}\n`);
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'Health_Report.csv';
+        a.click();
+    }
+
+    function masterReset() {
+        if(confirm("બધો જ ડેટા (સેન્ટર, કેડર, નામ) ડિલીટ થઈ જશે. શું તમે ચોક્કસ છો?")) {
+            localStorage.removeItem('health_db_v3');
+            location.reload();
+        }
+    }
+
+    render();
+</script>
+
+</body>
+</html>
